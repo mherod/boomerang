@@ -133,6 +133,20 @@ const result = await runViaLaunchAgent({
 console.log(result.exitCode);
 ```
 
+## Development and CI
+
+GitHub Actions runs the tests and typechecking on every pull request and every push to `main`. The workflow uses macOS 15 and Bun 1.4.4, with dependencies pinned by `package-lock.json`. It can also be started manually from the Actions tab.
+
+To run the same checks locally on macOS with Bun 1.4.4:
+
+```bash
+npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+npm test -- --max-concurrency 2
+npm run typecheck
+```
+
+The tests use macOS's `plutil` and a simulated launchctl client. They do not require a live GUI LaunchAgent or play audio; the `say "hello"` example remains a manual smoke test in your logged-in GUI session.
+
 ## Unified Design (`out.md` + `out2.md`)
 
 This implementation combines the strongest patterns from both prototypes:
