@@ -57,6 +57,33 @@ Put launcher options before the executable. A bare name such as `say` resolves t
 
 The job uses the LaunchAgent session's environment plus any explicit `--env` values; it does not inherit the caller's complete shell environment. Its stdout and stderr are collected in files and forwarded when the job finishes, times out, or is interrupted.
 
+### Working Directory
+
+Jobs inherit the directory from which you invoke the CLI, including a repository subdirectory. `--cwd` overrides the job's working directory; a relative override is resolved from the calling directory. Relative executable paths still resolve from the calling directory, independently of `--cwd`.
+
+For example, starting in this project's root:
+
+```bash
+bun ./src/cli.ts /bin/pwd
+cd test
+bun ../src/cli.ts /bin/pwd
+bun ../src/cli.ts --cwd .. /bin/pwd
+cd ..
+```
+
+These print the project root, its `test` directory, and the project root again.
+
+### Git Commands
+
+Git uses the job's working directory to find the repository. Review and stage your changes first, then run the usual commit and push commands through the launcher:
+
+```bash
+bun ./src/cli.ts --timeout 120 --env "PATH=$PATH" git commit -S -m "docs: clarify command context"
+bun ./src/cli.ts --timeout 120 --env "PATH=$PATH" git push
+```
+
+The explicit `PATH` makes the caller's command search path available to Git hooks and signing helpers. Git's configured signing, authentication, and hooks still apply. Other environment values must be passed explicitly when needed, and the CLI does not forward interactive terminal input. Execution-host approval may still be required to start the LaunchAgent.
+
 ### Environment Variables
 
 - `TEMP_AGENT_TIMEOUT`: Default timeout in seconds (`0` disables timeout; default `300`).
