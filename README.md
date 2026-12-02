@@ -6,6 +6,22 @@ Run a macOS executable or script via a temporary `launchd` LaunchAgent in the lo
 
 ## Quick Start
 
+Requires macOS, [Bun](https://bun.sh), and an active GUI login for your user. The execution host must permit `launchctl` to manage jobs in that session; a sandboxed host may require its own execution approval.
+
+From the project directory, try the built-in speech command:
+
+```bash
+bun ./src/cli.ts say "hello"
+```
+
+`say` normally prints nothing to the terminal. A successful run exits with status `0`. To see the LaunchAgent lifecycle and limit the run to 15 seconds:
+
+```bash
+bun ./src/cli.ts --timeout 15 --verbose say "hello"
+```
+
+For your own script:
+
 ```bash
 chmod +x ./payload.sh
 bun ./src/cli.ts ./payload.sh "argument with spaces"
@@ -37,6 +53,10 @@ Options:
 
 Option parsing stops at the first positional `<executable>` or `--`, so all arguments after `<executable>` are forwarded verbatim via `ProgramArguments` without shell interpolation.
 
+Put launcher options before the executable. A bare name such as `say` resolves to a matching file in the caller's working directory first, then to a command on the caller's `PATH`. Use an absolute path, such as `/usr/bin/say`, to select a specific executable.
+
+The job uses the LaunchAgent session's environment plus any explicit `--env` values; it does not inherit the caller's complete shell environment. Its stdout and stderr are collected in files and forwarded when the job finishes, times out, or is interrupted.
+
 ### Environment Variables
 
 - `TEMP_AGENT_TIMEOUT`: Default timeout in seconds (`0` disables timeout; default `300`).
@@ -53,6 +73,23 @@ Option parsing stops at the first positional `<executable>` or `--`, so all argu
 | `124` | Job exceeded configured timeout |
 | `126` | Target exists but is not an executable regular file |
 | `130` / `143` | Interrupted by `SIGINT` / `SIGTERM` (agent booted out and cleaned up) |
+| `launchctl`'s nonzero status | LaunchAgent bootstrap or kickstart failed before the target could complete |
+
+## Troubleshooting
+
+### `Bootstrap failed: 5: Input/output error`
+
+Exit `5` does not identify a single cause. It can also be returned when `launchd` refuses a sandboxed caller, even when the GUI session exists and the plist is valid. Run as your normal logged-in user. If your execution host denies `launchctl`, use that host's approval flow; running this CLI with `sudo` is unsupported.
+
+Retain the generated plist and any logs to inspect a failed run:
+
+```bash
+bun ./src/cli.ts --timeout 15 --verbose --keep-logs say "hello"
+```
+
+The CLI prints the private temporary directory. Check its `agent.plist` with `plutil -lint`, and check the GUI session with `launchctl print "gui/$(id -u)"`. A valid plist and an existing session do not prove that the caller has permission to load a job. No target output or `exit-status` file is expected if bootstrap fails before the job starts.
+
+`--keep-logs` retains the temporary files for inspection; it does not keep a successfully loaded agent running after completion. Remove the printed directory when you have finished debugging.
 
 ## Programmatic API
 
@@ -78,4 +115,4 @@ This implementation combines the strongest patterns from both prototypes:
 - **Clean `launchctl` lifecycle without override-DB pollution (from `out2.md`):** Uses `bootstrap` -> `kickstart` -> `bootout`, intentionally avoiding `enable`/`disable` so launchd's persistent disabled-services database is never polluted with UUID labels.
 - **Full plist fidelity (combined):** Preserves `WorkingDirectory` (`out2.md`), sets `RunAtLoad: false`, `KeepAlive: false`, `ProcessType: Interactive`, and `LimitLoadToSessionType: Aqua` (`out.md`), and serializes XML 1.0 plists with strict escaping (`out2.md`).
 - **Timeout, signals, and log retention (from `out.md`):** Enforces configurable timeout (`124`), cleans up via `bootout` on `SIGINT`/`SIGTERM`, and supports `--keep-logs` / `KEEP_TEMP_AGENT_LOGS=1`.
-- **Low-latency completion & binary-safe streaming (upgraded from `out2.md`):** Uses `fs.watch` with a fallback poller instead of a 1s sleep loop, and streams `stdout`/`stderr` in 64 KiB binary chunks while remaining quiet by default unless `--verbose` is set.
+- **Low-latency completion & binary-safe output (upgraded from `out2.md`):** Uses `fs.watch` with a fallback poller instead of a 1s sleep loop, then forwards captured `stdout`/`stderr` in 64 KiB binary chunks during cleanup. Lifecycle messages are quiet by default unless `--verbose` is set.

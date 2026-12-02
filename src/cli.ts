@@ -55,11 +55,18 @@ Options:
   -v, --verbose             Print LaunchAgent lifecycle messages to stderr
   -h, --help                Show this help message
 
+Examples:
+  unsandboxyourself say "hello"
+  unsandboxyourself --timeout 15 --verbose say "hello"
+  unsandboxyourself --verbose --keep-logs ./payload.sh "argument with spaces"
+
 Notes:
   - Option parsing stops at the first positional argument or "--".
     All arguments after <executable> are passed verbatim via argv.
   - Nothing is installed in ~/Library/LaunchAgents; the plist lives in a
     private temporary directory and is unloaded with \`launchctl bootout\`.
+  - Requires a logged-in macOS GUI session and permission to use launchctl.
+    If a sandbox blocks it, use your execution host's approval flow.
   - Runs as the logged-in user (never with sudo); does not grant elevated
     privileges or bypass security controls.
 `;

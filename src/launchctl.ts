@@ -41,10 +41,29 @@ async function execLaunchctl(
 }
 
 function formatFailure(subcommand: string, result: LaunchctlCommandResult): string {
-  const detail = result.stderr.trim() || result.stdout.trim();
+  // launchctl's generic root advice conflicts with this CLI's per-user contract.
+  // Preserve every other diagnostic, including the original failure and status.
+  const detail = (result.stderr.trim() || result.stdout.trim())
+    .split("\n")
+    .filter((line) => line.trim() !== "Try re-running the command as root for richer errors.")
+    .join("\n")
+    .trim();
   return detail
     ? `launchctl ${subcommand} failed (exit ${result.exitCode}): ${detail}`
     : `launchctl ${subcommand} failed with exit code ${result.exitCode}`;
+}
+
+function formatBootstrapFailure(domain: string, result: LaunchctlCommandResult): string {
+  const lines = [formatFailure(`bootstrap ${domain}`, result)];
+  if (result.exitCode === 5) {
+    lines.push("Exit 5 alone does not identify the cause; launchd may have denied the caller.");
+  }
+  lines.push(
+    "Use a logged-in macOS GUI session as your normal user (not sudo).",
+    "If a sandbox blocks launchctl, use your host's approval flow; this CLI cannot grant that permission.",
+    "Retry with --verbose --keep-logs to retain agent.plist and any job logs for inspection.",
+  );
+  return lines.join("\n");
 }
 
 export function createSystemLaunchctl(binaryPath = LAUNCHCTL_PATH): LaunchctlClient {
@@ -55,7 +74,7 @@ export function createSystemLaunchctl(binaryPath = LAUNCHCTL_PATH): LaunchctlCli
         throw new LaunchAgentError(
           "LAUNCHCTL_FAILED",
           result.exitCode,
-          formatFailure(`bootstrap ${domain}`, result),
+          formatBootstrapFailure(domain, result),
         );
       }
     },
