@@ -1,10 +1,20 @@
 {
   "name": "unsandboxyourself",
   "version": "0.1.0",
-  "description": "Run a macOS executable via a temporary launchd LaunchAgent in the current user's GUI session",
+  "description": "Boomerang runs a macOS command via a temporary LaunchAgent and returns its output and exit status",
+  "homepage": "https://github.com/mherod/boomerang#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mherod/boomerang.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mherod/boomerang/issues"
+  },
+  "keywords": ["macos", "launchd", "launchagent", "cli", "bun", "typescript", "automation"],
   "type": "module",
   "main": "./src/index.ts",
   "bin": {
+    "boomerang": "./src/cli.ts",
     "unsandboxyourself": "./src/cli.ts"
   },
   "exports": {

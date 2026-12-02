@@ -1,42 +1,56 @@
-# unsandboxyourself
+# Boomerang
 
-Run a macOS executable or script via a temporary `launchd` LaunchAgent in the logged-in user's GUI (`Aqua`) session, outside the caller's shell/Terminal process tree.
+Run a command through a temporary macOS LaunchAgent and get its output and exit status back. For developers who need a command to run in their logged-in GUI session, outside the calling shell's process tree.
 
-> **Note:** Running a job under `launchd` changes the parent process (`PPID`) and session environment to the user's `gui/<uid>` Aqua session; it runs as the **same user** and does not grant elevated privileges or bypass security controls.
+[![CI](https://github.com/mherod/boomerang/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mherod/boomerang/actions/workflows/ci.yml)
+
+**[Get started](#quick-start)** · [CLI reference](#cli-usage) · [Bun API](#programmatic-api) · [Troubleshooting](#troubleshooting)
 
 ## Quick Start
 
-Requires macOS, [Bun](https://bun.sh), and an active GUI login for your user. The execution host must permit `launchctl` to manage jobs in that session; a sandboxed host may require its own execution approval.
+You'll need macOS with an active GUI login, [Bun 1.4.4](https://bun.com/docs/installation) (the CI version), and [Node.js with npm](https://nodejs.org/en/download). Run as your normal user; root is unsupported.
 
-From the project directory, try the built-in speech command:
-
-```bash
-bun ./src/cli.ts say "hello"
-```
-
-`say` normally prints nothing to the terminal. A successful run exits with status `0`. To see the LaunchAgent lifecycle and limit the run to 15 seconds:
+Install the current source from `main` and run your first command:
 
 ```bash
-bun ./src/cli.ts --timeout 15 --verbose say "hello"
+git clone https://github.com/mherod/boomerang.git
+cd boomerang
+npm ci --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org
+npm start -- --timeout 15 /bin/echo "hello"
 ```
 
-For your own script:
+The command prints:
+
+```text
+hello
+```
+
+Output arrives after the job finishes, and this example exits with status `0`. `npm start --` forwards the remaining arguments to the CLI; `bun ./src/cli.ts` is the equivalent source entrypoint.
+
+> Running under `launchd` changes the parent process and session environment. The job runs as the **same user**; it does not grant elevated privileges or bypass security controls. Your execution host must permit `launchctl` to manage your GUI session. If bootstrap fails, follow the host's approval flow and see [troubleshooting](#troubleshooting).
+
+## Installation
+
+The quick start runs directly from the checkout. To make the CLI available from any directory, link it using a user-writable npm global prefix whose `bin` directory is on your `PATH`:
 
 ```bash
-chmod +x ./payload.sh
-bun ./src/cli.ts ./payload.sh "argument with spaces"
+npm link --offline --ignore-scripts
+boomerang --help
+boomerang --timeout 15 /bin/echo "hello"
 ```
 
-Or run the CLI executable directly:
+The command is **`boomerang`**. The original **`unsandboxyourself`** command remains available as an alias, and the npm package name remains `unsandboxyourself`. These instructions use the source checkout, not an assumed registry release. Keep the checkout in place while using the linked commands.
 
-```bash
-./src/cli.ts --timeout 60 --verbose ./payload.sh --flag-for-payload
-```
+## Features
+
+- **Keep command context:** literal arguments, the caller's working directory, and explicit environment values.
+- **Get a definite result:** captured binary stdout and stderr, the target's exit status, configurable timeouts, and cancellation.
+- **Inspect or embed the run:** retained plists and logs, a typed Bun API, and injectable launchctl and output handlers.
 
 ## CLI Usage
 
 ```text
-Usage: unsandboxyourself [options] [--] <executable> [args...]
+Usage: boomerang [options] [--] <executable> [args...]
 
 Options:
   -t, --timeout <seconds>   Timeout in seconds (default: 300, 0 = no timeout)
@@ -51,11 +65,37 @@ Options:
   -h, --help                Show this help message
 ```
 
-Option parsing stops at the first positional `<executable>` or `--`, so all arguments after `<executable>` are forwarded verbatim via `ProgramArguments` without shell interpolation.
+Put launcher options before `<executable>`. Parsing stops at the first positional argument or `--`; everything after the executable belongs to that command. Arguments are passed as separate argv entries, without interpolation into the launcher's shell wrapper. If you need pipes or other shell syntax, invoke a shell explicitly.
 
-Put launcher options before the executable. A bare name such as `say` resolves to a matching file in the caller's working directory first, then to a command on the caller's `PATH`. Use an absolute path, such as `/usr/bin/say`, to select a specific executable.
+A bare name such as `say` resolves to a matching file in the caller's working directory first, then to a command on the caller's `PATH`. Use an absolute path, such as `/usr/bin/say`, to select a specific executable. Scripts must be executable regular files with a suitable interpreter, such as a shebang.
 
-The job uses the LaunchAgent session's environment plus any explicit `--env` values; it does not inherit the caller's complete shell environment. Its stdout and stderr are collected in files and forwarded when the job finishes, times out, or is interrupted.
+The job uses the LaunchAgent session's environment plus explicit `--env` values. It does not inherit the caller's complete shell environment or interactive terminal input. Stdout and stderr are collected separately and forwarded when the job finishes, times out, or is interrupted; this is not a live terminal session.
+
+Timeouts accept non-negative seconds, including fractions; `0` and `--no-timeout` disable the limit. Label prefixes must start with an ASCII letter or digit and contain only ASCII letters, digits, `.`, `-`, and `_`.
+
+### Executables and Scripts
+
+Try the built-in speech command from the project directory:
+
+```bash
+bun ./src/cli.ts say "hello"
+bun ./src/cli.ts --timeout 15 --verbose say "hello"
+```
+
+`say` normally prints nothing to the terminal; a successful run exits with status `0`. The second command adds lifecycle messages and a 15-second limit.
+
+For an existing `payload.sh` script, make it executable first:
+
+```bash
+chmod +x ./payload.sh
+bun ./src/cli.ts ./payload.sh "argument with spaces"
+```
+
+Or run the CLI executable directly:
+
+```bash
+./src/cli.ts --timeout 60 --verbose ./payload.sh --flag-for-payload
+```
 
 ### Working Directory
 
@@ -86,20 +126,33 @@ The explicit `PATH` makes the caller's command search path available to Git hook
 
 ### Environment Variables
 
-- `TEMP_AGENT_TIMEOUT`: Default timeout in seconds (`0` disables timeout; default `300`).
-- `KEEP_TEMP_AGENT_LOGS=1`: Retain the temporary directory (`agent.plist`, `stdout.log`, `stderr.log`, `exit-status`) for debugging and print its path to stderr.
+| Variable | Required | Default | Meaning |
+| --- | --- | --- | --- |
+| `TEMP_AGENT_TIMEOUT` | No | `300` | Non-negative seconds. Empty uses the default; `0` disables the timeout. |
+| `KEEP_TEMP_AGENT_LOGS` | No | `false` | `1` or `true` (case-insensitive, whitespace trimmed) retains the temporary files and prints their directory to stderr. Other values are false. |
+
+The CLI reads these from its own environment before parsing arguments. A valid `--timeout` or `--no-timeout` overrides the timeout setting; `--keep-logs` enables retention. Invalid non-empty `TEMP_AGENT_TIMEOUT` values fail before CLI options are parsed. The programmatic API uses its options directly instead of these CLI environment variables.
+
+Use `--env` for values the **target command** needs. Repeat it for multiple values; the last occurrence of a key wins:
+
+```bash
+bun ./src/cli.ts --timeout 15 --env GREETING=hello /usr/bin/printenv GREETING
+```
+
+Environment names must be non-empty and cannot contain `=` or NUL bytes; values cannot contain NUL bytes. The caller's `PATH` is used to locate a bare executable, but must be passed explicitly if child processes need that same search path.
 
 ### Exit Codes
 
 | Exit Code | Meaning |
 | --- | --- |
 | Target's exit code | Job completed normally |
-| `64` | Invalid CLI usage or option value |
+| `1` | Unexpected launcher error or invalid recorded exit status |
+| `64` | Invalid usage, option, plist value, or unsupported platform |
 | `66` | Target executable or working directory not found |
 | `77` | Refused to run as `root` (`uid === 0`) |
 | `124` | Job exceeded configured timeout |
 | `126` | Target exists but is not an executable regular file |
-| `130` / `143` | Interrupted by `SIGINT` / `SIGTERM` (agent booted out and cleaned up) |
+| `130` / `143` | Interrupted by `SIGINT` / `SIGTERM`; cleanup attempts to unload the agent |
 | `launchctl`'s nonzero status | LaunchAgent bootstrap or kickstart failed before the target could complete |
 
 ## Troubleshooting
@@ -118,24 +171,65 @@ The CLI prints the private temporary directory. Check its `agent.plist` with `pl
 
 `--keep-logs` retains the temporary files for inspection; it does not keep a successfully loaded agent running after completion. Remove the printed directory when you have finished debugging.
 
+| Symptom | What to check |
+| --- | --- |
+| Executable not found (`66`) | Use an absolute path or check the caller's `PATH`. Relative target paths resolve from the calling directory. |
+| Target is not executable (`126`) | Check that it is a regular file, has execute permission, and has a suitable interpreter. |
+| Child tools cannot be found | Pass `--env "PATH=$PATH"`; the job does not inherit your complete shell environment. |
+| No output while the command runs | Output is buffered until completion. Interactive prompts are unsupported. |
+| Timeout (`124`) | Inspect retained logs, then increase `--timeout` or deliberately use `--no-timeout`. |
+
 ## Programmatic API
+
+For Bun applications, save this as `example.ts` in the project root and run `bun example.ts`:
 
 ```ts
 import { runViaLaunchAgent } from "./src/index.ts";
 
 const result = await runViaLaunchAgent({
-  target: "./payload.sh",
-  args: ["argument with spaces"],
-  timeoutSeconds: 120,
-  keepLogs: false,
+  target: "/bin/echo",
+  args: ["hello"],
+  timeoutSeconds: 15,
 });
 
-console.log(result.exitCode);
+process.exitCode = result.exitCode;
 ```
+
+The default output handlers forward the captured bytes to the current process. The result contains `exitCode`, `timedOut`, `aborted`, `label`, `service`, and `workDir` (the retained directory, or `null`). A target's nonzero exit, timeout, or cancellation returns a result. Validation and launchctl failures throw `LaunchAgentError`, which includes `code` and `exitCode`; other I/O failures can throw ordinary errors.
+
+<details>
+<summary>Runner options and integration helpers</summary>
+
+Only `target` is required. Options are passed directly to `runViaLaunchAgent`; the CLI environment defaults do not apply here.
+
+| Option | Type / default | Purpose |
+| --- | --- | --- |
+| `target` | Required `string` | Executable name or path. |
+| `args` | `string[]`, `[]` | Literal target arguments. |
+| `cwd` | `string`, `process.cwd()` | Job's working directory. |
+| `resolveBaseDir` | `string`, `process.cwd()` | Base for resolving the executable independently of `cwd`. |
+| `timeoutSeconds` | Non-negative `number`, `300` | Seconds; `0` or `null` disables the limit. |
+| `keepLogs` | `boolean`, `false` | Retain the plist, logs, and status file. |
+| `verbose` | `boolean`, `false` | Emit lifecycle and cleanup diagnostics. |
+| `labelPrefix` | `string`, `"local.oneshot"` | Prefix for the unique service label; same validation as the CLI. |
+| `env` | String-to-string map, no additions | Explicit job environment values. |
+| `signal` | Optional `AbortSignal` | Cancel the run; an ordinary abort returns exit `130`. |
+| `stdout`, `stderr` | Writable stream or async byte callback; process streams | Receive captured `Uint8Array` chunks during cleanup. |
+| `log` | Message callback; writes to stderr | Receive lifecycle, timeout, and retained-directory messages. |
+| `processType` | `"Interactive"` | Also accepts `Standard`, `Background`, or `Adaptive`. |
+| `limitLoadToSessionType` | `"Aqua"` | Also accepts `Background`, `LoginWindow`, `StandardIO`, or `System`; the runner still addresses `gui/<uid>`. |
+| `launchctl` | System `LaunchctlClient` | Inject a client for integration or testing. |
+| `pollIntervalMs` | Positive `number`, `100` | Fallback interval for observing completion. |
+| `tempBaseDir` | `string`, OS temporary directory | Existing parent for the private workspace. |
+| `platform`, `uid` | Current process values | Test injection points; changing these does not grant permissions. |
+
+The [public exports](src/index.ts) also include the [CLI parser and `runCli`](src/cli.ts), [error codes and signal helpers](src/errors.ts), [system launchctl client](src/launchctl.ts), [executable resolver and defaults](src/runner.ts), and [XML/plist builders and their input types](src/plist.ts). The plist helpers validate XML values and expose the full `LaunchAgentPlistSpec` for integrations that build their own plist.
+
+</details>
 
 ## Development and CI
 
-GitHub Actions runs the tests and typechecking on every pull request and every push to `main`. The workflow uses macOS 15 and Bun 1.4.4, with dependencies pinned by `package-lock.json`. It can also be started manually from the Actions tab.
+[GitHub Actions](https://github.com/mherod/boomerang/actions/workflows/ci.yml) runs the tests and typechecking on every pull request and every push to `main`. The [workflow](.github/workflows/ci.yml) uses macOS 15 and Bun 1.4.4, with dependencies pinned by `package-lock.json`. It can also be started manually from the Actions tab.
 
 To run the same checks locally on macOS with Bun 1.4.4:
 
@@ -147,13 +241,21 @@ npm run typecheck
 
 The tests use macOS's `plutil` and a simulated launchctl client. They do not require a live GUI LaunchAgent or play audio; the `say "hello"` example remains a manual smoke test in your logged-in GUI session.
 
+There is no separate build or lint script: Bun runs the TypeScript source directly. Maintainer changes land on `main`; external contributions can use a pull request with passing CI. Keep behaviour changes covered by tests and update the relevant examples. Report bugs or propose changes in [GitHub Issues](https://github.com/mherod/boomerang/issues), including the command, exit status, and relevant diagnostics with private values removed.
+
+The source is split into [CLI parsing](src/cli.ts), [job lifecycle](src/runner.ts), [launchctl invocation](src/launchctl.ts), [plist serialization](src/plist.ts), and [errors](src/errors.ts), with a [public entrypoint](src/index.ts) and [tests](test/).
+
 ## Unified Design (`out.md` + `out2.md`)
 
-This implementation combines the strongest patterns from both prototypes:
+The [first prototype](out.md) and [second prototype](out2.md) record the design's origins. The implementation and tests define current behaviour:
 
 - **Ephemeral private workspace (from `out2.md` + `out.md` permissions):** Keeps `agent.plist`, `exit-status`, `stdout.log`, and `stderr.log` inside a `0700` temp directory (`0600` plist) and never installs anything into `~/Library/LaunchAgents`.
 - **Injection-safe argv execution & single atomic status file (from `out2.md`):** Passes target and user arguments directly in `ProgramArguments` to an inline `/bin/sh -c` wrapper and publishes the exit code atomically via `mv -f`.
 - **Clean `launchctl` lifecycle without override-DB pollution (from `out2.md`):** Uses `bootstrap` -> `kickstart` -> `bootout`, intentionally avoiding `enable`/`disable` so launchd's persistent disabled-services database is never polluted with UUID labels.
 - **Full plist fidelity (combined):** Preserves `WorkingDirectory` (`out2.md`), sets `RunAtLoad: false`, `KeepAlive: false`, `ProcessType: Interactive`, and `LimitLoadToSessionType: Aqua` (`out.md`), and serializes XML 1.0 plists with strict escaping (`out2.md`).
-- **Timeout, signals, and log retention (from `out.md`):** Enforces configurable timeout (`124`), cleans up via `bootout` on `SIGINT`/`SIGTERM`, and supports `--keep-logs` / `KEEP_TEMP_AGENT_LOGS=1`.
+- **Timeout, signals, and log retention (from `out.md`):** Enforces configurable timeout (`124`), attempts `bootout` on completion or `SIGINT`/`SIGTERM`, and supports `--keep-logs` / `KEEP_TEMP_AGENT_LOGS=1`. Cleanup failures are reported with `--verbose` and do not replace the target's exit status.
 - **Low-latency completion & binary-safe output (upgraded from `out2.md`):** Uses `fs.watch` with a fallback poller instead of a 1s sleep loop, then forwards captured `stdout`/`stderr` in 64 KiB binary chunks during cleanup. Lifecycle messages are quiet by default unless `--verbose` is set.
+
+## License
+
+This repository does not currently declare a license in a `LICENSE` file or in `package.json`.

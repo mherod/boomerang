@@ -38,7 +38,7 @@ export interface RunCliDependencies {
   readonly installSignalHandlers?: boolean | undefined;
 }
 
-export const HELP_TEXT = `Usage: unsandboxyourself [options] [--] <executable> [args...]
+export const HELP_TEXT = `Usage: boomerang [options] [--] <executable> [args...]
 
 Run an executable or script on macOS via a temporary launchd LaunchAgent
 in the current user's GUI (Aqua) session, outside the caller's process tree.
@@ -56,11 +56,12 @@ Options:
   -h, --help                Show this help message
 
 Examples:
-  unsandboxyourself say "hello"
-  unsandboxyourself --timeout 15 --verbose say "hello"
-  unsandboxyourself --verbose --keep-logs ./payload.sh "argument with spaces"
+  boomerang say "hello"
+  boomerang --timeout 15 --verbose say "hello"
+  boomerang --verbose --keep-logs ./payload.sh "argument with spaces"
 
 Notes:
+  - The unsandboxyourself command remains available as an alias.
   - Option parsing stops at the first positional argument or "--".
     All arguments after <executable> are passed verbatim via argv.
   - Nothing is installed in ~/Library/LaunchAgents; the plist lives in a
@@ -265,7 +266,7 @@ export function parseCliArgs(
     throw new LaunchAgentError(
       "INVALID_USAGE",
       EXIT_CODES.USAGE,
-      "Usage: unsandboxyourself [options] [--] <executable> [args...]\nRun with --help for details.",
+      "Usage: boomerang [options] [--] <executable> [args...]\nRun with --help for details.",
     );
   }
 
